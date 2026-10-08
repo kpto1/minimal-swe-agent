@@ -10,8 +10,15 @@ from pathlib import Path
 import sys
 import unittest
 
-import httpx
+import openai
 from openai import OpenAI
+
+# Current SDK releases use httpx2; older supported releases use httpx.
+# Follow the SDK's exported client capability, even when both are installed.
+if hasattr(openai, "DefaultHttpx2Client"):
+    import httpx2 as httpx
+else:
+    import httpx
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from swe_agent.models import OpenAIModel
