@@ -4,6 +4,7 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from swe_agent.models import ScriptedModel
 from swe_agent.runner import Limits, run_agent
@@ -139,6 +140,112 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(report["status"], "error")
         self.assertEqual(report["error_type"], "StopIteration")
         self.assertTrue((self.run_dir / "report.json").exists())
+
+    def test_workspace_initialization_failure_preserves_report(self):
+        with patch("swe_agent.runner.WorkspaceTools", side_effect=ValueError("invalid workspace")):
+            report = self.run_model(SequenceModel([]))
+        self.assertEqual(report["reason"], "runtime_error")
+        self.assertEqual(self.sandbox.calls, [])
+        self.assertTrue((self.run_dir / "report.json").exists())
+
+    def test_snapshot_failure_preserves_failure_report(self):
+        with patch("swe_agent.runner.snapshot", side_effect=ValueError("rejected file")):
+            report = self.run_model(SequenceModel([("list_files", {})]))
+        saved = json.loads((self.run_dir / "report.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["status"], "error")
+        self.assertEqual(saved["reason"], "workspace_snapshot_error")
+        self.assertEqual(saved["artifact_error"]["prior_reason"], "runtime_error")
+        self.assertIsNone(saved["final_digest"])
+        self.assertEqual(report, saved)
+        self.assertEqual((self.run_dir / "patch.diff").read_bytes(), b"")
+
+    def test_test_tool_environment_failure_stops_before_another_model_call(self):
+        with patch.object(self.sandbox, "run_tests", side_effect=[
+            test_result(False), {"ok": False, "status": "timeout", "tests_run": 0},
+        ]):
+            model = SequenceModel([("run_tests", {}), ("finish", {"summary": "done"})])
+            report = self.run_model(model)
+        self.assertEqual(report["reason"], "tool_environment_error")
+        self.assertEqual(report["status"], "environment_error")
+        self.assertEqual(model.counter, 1)
+        self.assertIsNone(report["verification"])
+
+    def test_invalid_test_tool_arguments_remain_recoverable(self):
+        model = SequenceModel([("run_tests", {"command": "invalid"}), ("list_files", {})])
+        report = self.run_model(model, max_steps=2)
+        self.assertEqual(model.counter, 2)
+        self.assertFalse(json.loads(model.pending_seen[1][0]["output"])["ok"])
+        self.assertEqual(report["reason"], "step_budget_exhausted")
+
+    def test_multiple_tool_calls_execute_neither_action(self):
+        model = SequenceModel([])
+        model.next = lambda *a, **kw: {"status": "completed", "items": [
+            {"type": "function_call", "name": "replace_text", "call_id": f"call-{number}",
+             "arguments": json.dumps({"path": "src/slugify.py", "old": "text.lower()", "new": "text.upper()"})}
+            for number in (1, 2)
+        ]}
+        report = self.run_model(model)
+        self.assertEqual(report["reason"], "expected_exactly_one_tool_call")
+        self.assertEqual(snapshot(self.workspace), self.original)
+
+    def test_duplicate_call_id_does_not_repeat_an_edit(self):
+        model = SequenceModel([("list_files", {}), ("replace_text", {
+            "path": "src/slugify.py", "old": "text.lower()", "new": "text.upper()",
+        })])
+        original_next = model.next
+        def reused_id(*args, **kwargs):
+            response = original_next(*args, **kwargs)
+            response["items"][0]["call_id"] = "same-call"
+            return response
+        model.next = reused_id
+        report = self.run_model(model)
+        self.assertEqual(report["reason"], "invalid_or_duplicate_call_id")
+        self.assertEqual(snapshot(self.workspace), self.original)
+
+    def test_changed_readonly_files_stop_before_final_checks(self):
+        (self.workspace / "tests/test_slugify.py").write_text("# tampered fixture\n", encoding="utf-8")
+        report = self.run_model(SequenceModel([("finish", {"summary": "done"})]))
+        self.assertEqual(report["status"], "rejected")
+        self.assertEqual(report["reason"], "read_only_files_changed")
+        self.assertEqual(len(self.sandbox.calls), 1)  # baseline only
+
+    def test_public_success_cannot_replace_external_acceptance(self):
+        with patch.object(self.sandbox, "run_tests", side_effect=[
+            test_result(False), test_result(True), test_result(False),
+        ]):
+            report = self.run_model(SequenceModel([("finish", {"summary": "done"})]), max_steps=1)
+        self.assertNotEqual(report["status"], "verified")
+        self.assertFalse(report["verification"]["ok"])
+        self.assertTrue(report["verification"]["public"]["ok"])
+
+    def test_public_environment_failure_prevents_launching_acceptance(self):
+        with patch.object(self.sandbox, "run_tests", side_effect=[
+            test_result(False), {"ok": False, "status": "environment_error", "reason": "cleanup_failed"},
+        ]) as execute:
+            report = self.run_model(SequenceModel([("finish", {"summary": "done"})]))
+        self.assertEqual(report["reason"], "verification_environment_error")
+        self.assertEqual(report["status"], "environment_error")
+        self.assertEqual(execute.call_count, 2)
+        self.assertIsNone(report["verification"]["acceptance"])
+        self.assertFalse(report["verification"]["ok"])
+
+    def test_successful_tests_after_deadline_are_not_verified(self):
+        with (patch.object(self.sandbox, "run_tests", return_value=test_result(True)),
+              patch("swe_agent.runner.time.monotonic", side_effect=[0, 1, 1, 301, 301])):
+            report = self.run_model(SequenceModel([("finish", {"summary": "done"})]))
+        self.assertEqual(report["reason"], "time_budget_exhausted")
+        self.assertNotEqual(report["status"], "verified")
+
+
+class LimitValidationTests(unittest.TestCase):
+    def test_invalid_budgets_are_rejected_before_execution(self):
+        for key in ("max_steps", "max_total_tokens"):
+            for value in (0, -1, True, 1.5, "10", None):
+                with self.subTest(key=key, value=value), self.assertRaises(ValueError):
+                    Limits(**{key: value})
+        for value in (0, -1, True, "10", None, float("nan"), float("inf"), -float("inf")):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                Limits(max_seconds=value)
 
 
 if __name__ == "__main__":

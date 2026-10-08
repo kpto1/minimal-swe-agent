@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 import time
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -18,6 +19,15 @@ class Limits:
     max_seconds: float = 300
     max_total_tokens: int = 40000
 
+    def __post_init__(self) -> None:
+        for name in ("max_steps", "max_total_tokens"):
+            value = getattr(self, name)
+            if type(value) is not int or value <= 0:
+                raise ValueError(f"{name} must be a positive integer")
+        if (type(self.max_seconds) not in (int, float)
+                or not math.isfinite(self.max_seconds) or self.max_seconds <= 0):
+            raise ValueError("max_seconds must be a finite positive number")
+
 
 def write_json(path: Path, value) -> None:
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -27,7 +37,6 @@ def run_agent(model, sandbox, workspace: Path, run_dir: Path, original: dict[str
               task: str, acceptance_dir: Path, limits: Limits | None = None) -> dict:
     limits = limits or Limits()
     start = time.monotonic()
-    tools = WorkspaceTools(workspace, sandbox)
     report = {
         "mode": model.kind, "model": model.model, "status": "incomplete",
         "reason": "not_started", "steps": 0, "total_tokens": 0,
@@ -42,16 +51,26 @@ def run_agent(model, sandbox, workspace: Path, run_dir: Path, original: dict[str
             handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
     def finalize(reason: str, status: str = "incomplete") -> dict:
-        after = snapshot(workspace)
+        patch = ""
+        final_digest = None
+        try:
+            after = snapshot(workspace)
+            final_digest = digest(after)
+            patch = diff_text(original, after)
+        except (OSError, ValueError) as exc:
+            # A rejected/unreadable workspace must not prevent the failure report.
+            report["artifact_error"] = {"error_type": type(exc).__name__, "prior_reason": reason}
+            reason, status = "workspace_snapshot_error", "error"
         report.update(status=status, reason=reason, elapsed_seconds=round(time.monotonic() - start, 3),
-                      final_digest=digest(after))
-        (run_dir / "patch.diff").write_bytes(diff_text(original, after).encode("utf-8"))
+                      final_digest=final_digest)
+        (run_dir / "patch.diff").write_bytes(patch.encode("utf-8"))
         write_json(run_dir / "report.json", report)
         emit("run_finished", status=status, reason=reason)
         return report
 
     emit("run_started", mode=model.kind, model=model.model, limits=vars(limits), task=task)
     try:
+        tools = WorkspaceTools(workspace, sandbox)
         baseline = sandbox.run_tests(workspace)
         report["baseline"] = baseline
         emit("baseline", result=baseline)
@@ -108,10 +127,13 @@ def run_agent(model, sandbox, workspace: Path, run_dir: Path, original: dict[str
                 if not immutable_unchanged(original, before_checks):
                     return finalize("read_only_files_changed", "rejected")
                 public = sandbox.run_tests(workspace)
-                acceptance = sandbox.run_tests(workspace, acceptance_dir=acceptance_dir)
+                # Do not launch another container after an execution/cleanup fault.
+                acceptance = (sandbox.run_tests(workspace, acceptance_dir=acceptance_dir)
+                              if public.get("status") in {"passed", "failed"} else None)
                 after_checks = snapshot(workspace)
                 unchanged = digest(before_checks) == digest(after_checks)
-                passed = public.get("status") == "passed" and acceptance.get("status") == "passed" and unchanged
+                passed = (public.get("status") == "passed" and acceptance is not None
+                          and acceptance.get("status") == "passed" and unchanged)
                 result = {"ok": passed, "public": public, "acceptance": acceptance,
                           "workspace_unchanged_during_tests": unchanged,
                           "verified_digest": digest(before_checks)}
@@ -122,10 +144,12 @@ def run_agent(model, sandbox, workspace: Path, run_dir: Path, original: dict[str
                     return finalize("time_budget_exhausted")
                 if passed:
                     return finalize("public_and_acceptance_passed", "verified")
-                if any(r.get("status") not in {"passed", "failed"} for r in (public, acceptance)):
+                if any(r is None or r.get("status") not in {"passed", "failed"} for r in (public, acceptance)):
                     return finalize("verification_environment_error", "environment_error")
             else:
                 emit("tool_result", call_id=call_id, name=call.get("name"), result=result)
+                if call.get("name") == "run_tests" and "status" in result and result["status"] not in {"passed", "failed"}:
+                    return finalize("tool_environment_error", "environment_error")
             # The result is paired with the exact tool call ID from the model.
             pending = [{"type": "function_call_output", "call_id": call_id,
                         "output": json.dumps(result, ensure_ascii=False)}]

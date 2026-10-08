@@ -7,6 +7,7 @@ tamper-proof evaluation protocol for deliberately malicious test code.
 from __future__ import annotations
 
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -52,8 +53,8 @@ class DockerSandbox:
     ) -> None:
         if not image or image.startswith("-") or any(char.isspace() for char in image):
             raise ValueError("image must be a Docker image name, not an option")
-        if timeout <= 0:
-            raise ValueError("timeout must be positive")
+        if isinstance(timeout, bool) or not isinstance(timeout, (int, float)) or not math.isfinite(timeout) or timeout <= 0:
+            raise ValueError("timeout must be a finite positive number")
         self.image = image
         self.timeout = timeout
         self.output_dir = Path(output_dir) if output_dir is not None else None
@@ -152,6 +153,7 @@ class DockerSandbox:
         process = None
         stopped = None
         cleanup_ok = True
+        execution_error = False
         try:
             with stdout_path.open("wb") as out, stderr_path.open("wb") as err:
                 process = subprocess.Popen(
@@ -171,45 +173,72 @@ class DockerSandbox:
                         break
                     time.sleep(0.05)
                 if stopped:
-                    cleanup_ok = self._remove_container(name)
-                    if process.poll() is None:
-                        process.kill()
-                process.wait(timeout=5)
-                base["exit_code"] = process.returncode
+                    # Stop the container first; the finally block also stops the
+                    # client and retries targeted cleanup after the client exits.
+                    self._remove_container(name)
         except (OSError, subprocess.TimeoutExpired) as exc:
+            execution_error = True
             base["stderr"] = str(exc)
         finally:
             if process is not None:
-                if process.poll() is None:
-                    process.kill()
-                    try:
-                        process.wait(timeout=5)
-                    except subprocess.TimeoutExpired:
-                        pass
-                # Also handles a Docker client that failed after starting its container.
-                cleanup_ok = self._remove_container(name) and cleanup_ok
+                try:
+                    if process.poll() is None:
+                        try:
+                            process.kill()
+                        except ProcessLookupError:
+                            pass  # The client exited between poll() and kill().
+                    process.wait(timeout=5)
+                    base["exit_code"] = process.returncode
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    execution_error = True
+                    base["stderr"] += "\nDocker client cleanup failed: " + str(exc)
+                finally:
+                    # A failed client kill/wait must never bypass container removal.
+                    cleanup_ok = self._remove_container(name)
 
-        base["stdout"] = _excerpt(stdout_path) if stdout_path.exists() else ""
-        captured_error = _excerpt(stderr_path) if stderr_path.exists() else ""
-        base["stderr"] = (base["stderr"] + "\n" + captured_error).strip()
+        try:
+            base["stdout"] = _excerpt(stdout_path) if stdout_path.exists() else ""
+            captured_error = _excerpt(stderr_path) if stderr_path.exists() else ""
+            base["stderr"] = (base["stderr"] + "\n" + captured_error).strip()
+            # Include bytes written between the last poll and client termination.
+            size = sum(path.stat().st_size for path in (stdout_path, stderr_path) if path.exists())
+            if size > MAX_LOG_BYTES and stopped is None:
+                stopped = "output_limit"
+        except OSError as exc:
+            execution_error = True
+            base["stderr"] += "\nCould not read test logs: " + str(exc)
         if not cleanup_ok:
             base["cleanup_warning"] = f"Could not confirm cleanup; inspect container {name} in Docker Desktop."
         if stopped == "timeout":
             return {**base, "status": "timeout", "timed_out": True, "reason": stopped}
         if stopped == "output_limit":
             return {**base, "reason": stopped, "stderr": base["stderr"] + "\nTest output exceeded the log size limit."}
+        if not cleanup_ok or execution_error:
+            return {**base, "reason": "cleanup_failed" if not cleanup_ok else "execution_error"}
 
-        reports = [line[len(RESULT_PREFIX):] for line in base["stdout"].splitlines() if line.startswith(RESULT_PREFIX)]
         try:
+            # Parse the bounded full log, not the model-facing tail: otherwise
+            # an earlier duplicate sentinel could disappear from validation.
+            with stdout_path.open("rb") as stream:
+                raw = stream.read(MAX_LOG_BYTES + 1)
+            if len(raw) > MAX_LOG_BYTES:
+                raise ValueError("Test output exceeded the log size limit.")
+            reports = [line[len(RESULT_PREFIX):] for line in raw.decode("utf-8", errors="replace").splitlines()
+                       if line.startswith(RESULT_PREFIX)]
             if len(reports) != 1:
                 raise ValueError("Expected one test-driver report; Docker or the test process may have failed.")
             report = json.loads(reports[0])
             counts = ("tests_run", "failures", "errors", "skipped")
             if not isinstance(report, dict) or any(type(report.get(key)) is not int or report[key] < 0 for key in counts):
                 raise ValueError("Malformed test-driver report")
+            if not isinstance(report.get("status"), str) or report["status"] not in {"passed", "failed", "environment_error"}:
+                raise ValueError("Unknown test-driver report status")
             base.update({key: report[key] for key in counts})
             if report.get("status") == "environment_error":
                 base["stderr"] += "\n" + str(report.get("error", "Test discovery failed."))
+                return base
+            if base["exit_code"] not in {0, 1}:
+                base["stderr"] += f"\nDocker/test process exited unexpectedly: {base['exit_code']}"
                 return base
             passed = (
                 base["exit_code"] == 0 and report.get("status") == "passed"
@@ -217,5 +246,5 @@ class DockerSandbox:
                 and base["failures"] == base["errors"] == base["skipped"] == 0
             )
             return {**base, "ok": passed, "status": "passed" if passed else "failed"}
-        except (json.JSONDecodeError, ValueError) as exc:
+        except (OSError, json.JSONDecodeError, ValueError) as exc:
             return {**base, "stderr": base["stderr"] + "\n" + str(exc)}

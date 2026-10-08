@@ -38,6 +38,17 @@ def validate_report(report: object) -> list[str]:
     for key in ("input_tokens", "output_tokens", "total_tokens"):
         expect(report, key, 0)
 
+    baseline = report.get("baseline")
+    if not isinstance(baseline, dict):
+        errors.append("baseline must contain the initial public test results")
+    else:
+        for key, value in {"ok": False, "status": "failed", "exit_code": 1,
+                           "tests_run": 4, "failures": 2, "errors": 0,
+                           "skipped": 0, "timed_out": False}.items():
+            expect(baseline, key, value, "baseline.")
+        if baseline.get("cleanup_warning"):
+            errors.append("baseline container cleanup must be confirmed")
+
     verification = report.get("verification")
     if not isinstance(verification, dict):
         return errors + ["verification must contain the final test results"]
@@ -46,8 +57,13 @@ def validate_report(report: object) -> list[str]:
 
     final_digest = report.get("final_digest")
     verified_digest = verification.get("verified_digest")
+    initial_digest = report.get("initial_digest")
+    if not isinstance(initial_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", initial_digest):
+        errors.append("initial_digest must be a SHA-256 hex digest")
     if not isinstance(final_digest, str) or not re.fullmatch(r"[0-9a-f]{64}", final_digest):
         errors.append("final_digest must be a SHA-256 hex digest")
+    if initial_digest == final_digest:
+        errors.append("scripted replay must change the initial workspace digest")
     if final_digest != verified_digest:
         errors.append("final_digest and verification.verified_digest must match")
 
@@ -63,6 +79,8 @@ def validate_report(report: object) -> list[str]:
         }
         for key, value in expected_fields.items():
             expect(result, key, value, f"verification.{name}.")
+        if result.get("cleanup_warning"):
+            errors.append(f"verification.{name} container cleanup must be confirmed")
     return errors
 
 
@@ -89,6 +107,7 @@ def main(argv: list[str] | None = None) -> int:
             print(f"- {error}", file=sys.stderr)
         return 1
     print("PASS: mode=scripted_demo; status=verified; input/output/total tokens=0")
+    print("PASS: baseline has 4 tests with 2 expected failures; replay changes the workspace")
     print("PASS: final and verified workspace digests match; workspace unchanged during tests")
     print("PASS: public 4/4; acceptance 8/8; no failures, errors, skips, or timeouts")
     return 0

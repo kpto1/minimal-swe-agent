@@ -131,6 +131,17 @@ class ToolsTests(unittest.TestCase):
         self.assertFalse(self.call("read_file", path="src/linked.py", start_line=1, end_line=1)["ok"])
         self.assertNotIn("src/linked.py", self.call("list_files")["files"])
 
+    def test_hardlink_cannot_expose_or_edit_out_of_scope_content(self):
+        private = self.root / "private.txt"
+        private.write_text("private-authored-fixture", encoding="utf-8")
+        linked = self.root / "src" / "linked.py"
+        linked.hardlink_to(private)
+        self.assertFalse(self.call("read_file", path="src/linked.py", start_line=1, end_line=1)["ok"])
+        self.assertFalse(self.call("replace_text", path="src/linked.py", old="private", new="changed")["ok"])
+        self.assertEqual(self.call("search", query="private-authored-fixture")["hits"], [])
+        self.assertNotIn("src/linked.py", self.call("list_files")["files"])
+        self.assertEqual(private.read_text(encoding="utf-8"), "private-authored-fixture")
+
     def test_reparse_directory_is_pruned_even_without_symlink_privilege(self):
         from swe_agent.tools import _is_link_or_reparse
         # Match the canonical root used by the tool, including when Windows

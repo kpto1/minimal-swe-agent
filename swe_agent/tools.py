@@ -64,7 +64,9 @@ class ToolError(ValueError):
 
 def _is_link_or_reparse(path: Path) -> bool:
     info = path.lstat()
-    return stat.S_ISLNK(info.st_mode) or bool(
+    return stat.S_ISLNK(info.st_mode) or (
+        stat.S_ISREG(info.st_mode) and info.st_nlink > 1
+    ) or bool(
         getattr(info, "st_file_attributes", 0)
         & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)
     )
@@ -123,7 +125,7 @@ class WorkspaceTools:
         for piece in pieces:
             current = current / piece
             if _is_link_or_reparse(current):
-                raise ToolError("Symbolic links, junctions, and reparse points are forbidden.")
+                raise ToolError("Symbolic links, hard links, junctions, and reparse points are forbidden.")
         resolved = current.resolve(strict=True)
         if not resolved.is_relative_to(self.root) or not resolved.is_file():
             raise ToolError("Path must be an existing regular file inside the workspace.")

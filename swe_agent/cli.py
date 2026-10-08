@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import importlib.util
 import json
+import math
 import os
 import sys
 from pathlib import Path
@@ -32,9 +33,16 @@ def main(argv=None) -> int:
     parser.add_argument("--max-tokens", type=int, default=40000)
     parser.add_argument("--output-dir", type=Path, default=ROOT / "runs")
     args = parser.parse_args(argv)
-    if min(args.max_steps, args.max_seconds, args.max_tokens) <= 0:
-        parser.error("Budgets must be positive")
-    sandbox = DockerSandbox(image=args.image)
+    if (args.max_steps <= 0 or args.max_tokens <= 0
+            or not math.isfinite(args.max_seconds) or args.max_seconds <= 0):
+        parser.error("Budgets must be positive; --max-seconds must also be finite")
+    args.model = args.model.strip()
+    if not args.model:
+        parser.error("--model / OPENAI_MODEL must not be empty")
+    try:
+        sandbox = DockerSandbox(image=args.image)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.command == "doctor":
         result = {"python": sys.version.split()[0], "python_executable": sys.executable,
                   "python_supported": sys.version_info >= (3, 11),
@@ -74,20 +82,33 @@ def main(argv=None) -> int:
     checked = sandbox.check()
     if not checked.get("ok"):
         show({"status": "environment_error", "docker": checked,
-              "next": "Start Docker Desktop (Linux containers), then: docker pull python:3.12-slim"})
+              "next": f"Start Docker with Linux containers, then pull the configured image: {args.image}"})
         return 2
-    run_dir, workspace, original = make_run(ROOT / "examples" / "buggy_repo", args.output_dir)
-    sandbox = DockerSandbox(image=args.image, output_dir=run_dir / "test-logs")
+    try:
+        task = (ROOT / "task.txt").read_text(encoding="utf-8") if args.command != "check" else None
+        run_dir, workspace, original = make_run(ROOT / "examples" / "buggy_repo", args.output_dir)
+        sandbox = DockerSandbox(image=args.image, output_dir=run_dir / "test-logs")
+    except (OSError, ValueError) as exc:
+        show({"status": "environment_error", "reason": "workspace_setup_failed",
+              "error_type": type(exc).__name__,
+              "message": "Check task/example files and output-directory permissions."})
+        return 2
     print(f"Run directory: {run_dir}")
     if args.command == "check":
         public = sandbox.run_tests(workspace)
+        if public.get("status") not in {"passed", "failed"} or public.get("tests_run", 0) == 0:
+            show({"public": public, "acceptance": None})
+            return 2
         acceptance = sandbox.run_tests(workspace, acceptance_dir=ROOT / "acceptance")
         show({"public": public, "acceptance": acceptance})
+        if any(result.get("status") not in {"passed", "failed"}
+               or result.get("tests_run", 0) == 0 for result in (public, acceptance)):
+            return 2
         # The initial demo deliberately fails. Exit 1 is expected in the tutorial.
         return 0 if public.get("status") == acceptance.get("status") == "passed" else 1
     print("Mode: SCRIPTED DEMO, no model calls" if args.command == "replay" else f"Mode: REAL MODEL ({args.model})")
     result = run_agent(model, sandbox, workspace, run_dir, original,
-                       (ROOT / "task.txt").read_text(encoding="utf-8"), ROOT / "acceptance",
+                       task, ROOT / "acceptance",
                        Limits(args.max_steps, args.max_seconds, args.max_tokens))
     show({"status": result["status"], "mode": result["mode"], "reason": result["reason"],
           "steps": result["steps"], "total_tokens": result["total_tokens"], "run_dir": str(run_dir)})

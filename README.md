@@ -2,7 +2,7 @@
 
 一个能读代码、修改代码、运行测试并请求独立验收的最小 Python SWE agent。任务固定为修复示例仓库中的 `slugify()`：归一化连续空白、下划线和连字符，保留其他字符。
 
-重点是理解完整闭环。每次运行都会复制原始示例，输出补丁与证据；模型说“完成”不会直接成为成功结果。
+重点是理解完整闭环。每次 `replay` / `run` 都会复制原始示例，输出补丁与证据；模型说“完成”不会直接成为成功结果。
 
 ```mermaid
 flowchart LR
@@ -95,18 +95,24 @@ export OPENAI_MODEL='gpt-5.4-mini'
 | 命令 | 用途 |
 |---|---|
 | `doctor` | 检查 Python、SDK/key 是否存在、Docker 和镜像 |
-| `check` | 运行原始示例基线；原始 bug 导致退出码 1 是预期结果 |
+| `check` | 原始基线：全通过返回 0，测试失败返回 1，环境异常或零测试返回 2 |
 | `replay` | 固定脚本修复，不调用模型 |
 | `smoke` | 单独检查真实 API 连通性 |
 | `run` | 让模型自行决定工具动作 |
 
-`doctor` 不验证 API 额度或模型权限，这由 `smoke` 检查。`run` 默认最多 30 轮、300 秒、累计 40,000 token，可通过 `--max-steps`、`--max-seconds`、`--max-tokens` 修改。时间和 token 是执行边界上的**软限制**，不是严格费用上限。
+`doctor` 返回 0 表示 Python 版本与 Docker/镜像检查通过；SDK 和 key 缺失会如实列出，但不妨碍 `replay`。它不验证 API 额度或模型权限，这由 `smoke` 检查。原始示例有 bug，`check` 返回 1 是预期结果。
 
-终端会打印运行目录 `runs/<时间与编号>/`。查看：
+`run` 默认最多 30 轮、300 秒、累计 40,000 token，可通过 `--max-steps`、`--max-seconds`、`--max-tokens` 修改；步数和 token 必须为正整数，秒数必须为有限正数。时间和 token 是执行边界上的**软限制**，不是严格费用上限。`replay` / `run` 仅在最终 `verified` 时返回 0，未完成或环境错误返回 2。
+
+`replay` / `run` 会打印运行目录 `runs/<时间与编号>/`。查看：
 
 - `workspace/`：实际修改后的副本；原始 `examples/buggy_repo/` 不变。
 - `patch.diff`：代码差异；`report.json`：状态、结束原因和验收结果。
 - `trace.jsonl`：模型与工具轨迹；`test-logs/`：完整测试输出。
+
+`check` 只输出两套基线结果和测试日志，不生成上述完整运行报告。若出现 `workspace_setup_failed`，检查 `task.txt`、示例文件是否完整，以及 `--output-dir` 是否可写。
+
+若报告为 `workspace_snapshot_error`，工作区无法安全读取：`final_digest` 为 `null`，补丁留空，不能视为“没有修改”或修复成功。`artifact_error` 记录错误类型和原结束原因。环境执行或容器清理失败后，控制器会停止后续模型请求/验收执行。
 
 成功应为 `mode: real_model`、`status: verified`。环境失败、预算耗尽或模型未完成都应保留失败原因，不能用一句“已修复”替代验收。
 
@@ -118,8 +124,10 @@ export OPENAI_MODEL='gpt-5.4-mini'
 
 ## 验证记录
 
-本机标准库自测：**40 项，39 项通过、1 项跳过**。跳过项是 Windows 无创建符号链接权限；另有模拟 reparse 检查。自测使用假模型及模拟执行器，与真实环境验证分开。
+标准库自测覆盖工具、工作区、控制器、CLI、沙箱和报告校验。Windows 无创建符号链接权限时，该项会明确跳过；Windows junction 与模拟 reparse 另有检查。自测使用假模型及模拟执行器，与真实环境验证分开。
 
 **真实 Docker 固定演示已在 GitHub Actions 通过**：公开测试 4/4、外部验收 8/8、工作区摘要一致、模型 token 为 0。**真实模型 API 尚未运行**，仍需在自己的环境按 `smoke → run` 验证模型访问和自主修复能力。
 
-GitHub Actions 会运行 Windows/Linux 自测及不调用模型的真实 Docker 演示；查看仓库 Actions 页确认实际结果。CI 不需要 API 密钥，也不会调用模型产生 API 费用。
+GitHub Actions 包含 **7 个任务**：Windows/Linux × Python 3.11/3.12 的 4 组自测、最低声明版本与当前版本的 2 组 OpenAI SDK 离线协议测试，以及 1 组真实 Docker 固定演示。[查看最新 CI](https://github.com/kpto1/minimal-swe-agent/actions/workflows/tests.yml)。SDK 测试使用内存 HTTP 替身，检查真实 SDK 如何序列化工具结果与加密推理状态；它不证明模型服务或账户权限可用。CI 不需要 API 密钥，也不会调用模型产生 API 费用。
+
+安装依赖后，也可单独运行 `python scripts/check_sdk_protocol.py` 重现 SDK 离线检查。
