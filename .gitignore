@@ -1,0 +1,12 @@
+.venv/
+__pycache__/
+*.pyc
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+runs/
+requirements.lock.txt
+.DS_Store
+.pytest_cache/
