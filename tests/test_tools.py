@@ -133,7 +133,9 @@ class ToolsTests(unittest.TestCase):
 
     def test_reparse_directory_is_pruned_even_without_symlink_privilege(self):
         from swe_agent.tools import _is_link_or_reparse
-        blocked = self.root / "src" / "blocked"
+        # Match the canonical root used by the tool, including when Windows
+        # TEMP names the same directory through an 8.3 short-path alias.
+        blocked = self.tools.root / "src" / "blocked"
         blocked.mkdir()
         (blocked / "secret.py").write_text("unique-secret", encoding="utf-8")
         def fake_reparse(path):

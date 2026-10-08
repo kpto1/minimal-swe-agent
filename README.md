@@ -118,6 +118,8 @@ export OPENAI_MODEL='gpt-5.4-mini'
 
 ## 验证记录
 
-本机标准库自测：**40 项，39 项通过、1 项跳过**。跳过项是 Windows 无创建符号链接权限；另有模拟 reparse 检查。自测使用假模型及模拟执行器，不证明真实 API 或 Docker 引擎已跑通。**真实 API 与 Docker 端到端运行尚未在制作环境验证**，请按 `doctor → replay → smoke → run` 分层确认。
+本机标准库自测：**40 项，39 项通过、1 项跳过**。跳过项是 Windows 无创建符号链接权限；另有模拟 reparse 检查。自测使用假模型及模拟执行器，与真实环境验证分开。
+
+**真实 Docker 固定演示已在 GitHub Actions 通过**：公开测试 4/4、外部验收 8/8、工作区摘要一致、模型 token 为 0。**真实模型 API 尚未运行**，仍需在自己的环境按 `smoke → run` 验证模型访问和自主修复能力。
 
 GitHub Actions 会运行 Windows/Linux 自测及不调用模型的真实 Docker 演示；查看仓库 Actions 页确认实际结果。CI 不需要 API 密钥，也不会调用模型产生 API 费用。
