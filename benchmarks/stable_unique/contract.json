@@ -1,0 +1,133 @@
+{
+  "version": 1,
+  "module": "stable_unique",
+  "function": "stable_unique",
+  "requirements": [
+    {
+      "id": "U1",
+      "text": "只保留每个字符串第一次出现",
+      "cases": [
+        "repeated",
+        "separated"
+      ]
+    },
+    {
+      "id": "U2",
+      "text": "保留首次出现顺序",
+      "cases": [
+        "order"
+      ]
+    },
+    {
+      "id": "U3",
+      "text": "区分大小写且保留 Unicode",
+      "cases": [
+        "case",
+        "unicode"
+      ]
+    },
+    {
+      "id": "U4",
+      "text": "空列表与空字符串正确处理",
+      "cases": [
+        "empty",
+        "empty_string"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "repeated",
+      "args": [
+        [
+          "a",
+          "a",
+          "b"
+        ]
+      ],
+      "expected": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "id": "separated",
+      "args": [
+        [
+          "a",
+          "b",
+          "a"
+        ]
+      ],
+      "expected": [
+        "a",
+        "b"
+      ]
+    },
+    {
+      "id": "order",
+      "args": [
+        [
+          "z",
+          "a",
+          "z",
+          "b"
+        ]
+      ],
+      "expected": [
+        "z",
+        "a",
+        "b"
+      ]
+    },
+    {
+      "id": "case",
+      "args": [
+        [
+          "A",
+          "a",
+          "A"
+        ]
+      ],
+      "expected": [
+        "A",
+        "a"
+      ]
+    },
+    {
+      "id": "unicode",
+      "args": [
+        [
+          "中文",
+          "😊",
+          "中文"
+        ]
+      ],
+      "expected": [
+        "中文",
+        "😊"
+      ]
+    },
+    {
+      "id": "empty",
+      "args": [
+        []
+      ],
+      "expected": []
+    },
+    {
+      "id": "empty_string",
+      "args": [
+        [
+          "",
+          "a",
+          ""
+        ]
+      ],
+      "expected": [
+        "",
+        "a"
+      ]
+    }
+  ]
+}

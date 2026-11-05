@@ -72,8 +72,9 @@ def load_task(folder: Path, task_id: str) -> dict:
     if not isinstance(task_id, str) or not ID.fullmatch(task_id):
         raise ValueError("Invalid task id")
     config = read_json(folder / (task_id + ".json"))
-    if not isinstance(config, dict) or set(config) != {"name", "repository", "acceptance", "task_file"}:
-        raise ValueError("Task must contain name, repository, acceptance, task_file")
+    required = {"name", "repository", "acceptance", "task_file"}
+    if not isinstance(config, dict) or not required <= set(config) or set(config) - required - {"contract"}:
+        raise ValueError("Task requires name, repository, acceptance, task_file; optional contract")
     if any(not isinstance(v, str) or not v.strip() for v in config.values()):
         raise ValueError("Task values must be nonempty strings")
     repo = (folder / config["repository"]).resolve()
@@ -94,8 +95,14 @@ def load_task(folder: Path, task_id: str) -> dict:
     task = task_file.read_text(encoding="utf-8").strip()
     if not task:
         raise ValueError("Task description is empty")
+    contract = None
+    if config.get("contract"):
+        from .contracts import validate
+        contract = validate(read_json((folder / config["contract"]).resolve()))
+        if "src/" + contract["module"] + ".py" not in source:
+            raise ValueError("Contract module does not exist in src/")
     return {**config, "id": task_id, "repo": repo, "acceptance_path": acceptance,
-            "task": task, "source": source, "acceptance_files": tests}
+            "task": task, "source": source, "acceptance_files": tests, "contract_data": contract}
 
 
 def provenance() -> dict:
@@ -113,8 +120,8 @@ def provenance() -> dict:
 
 def prepare(folder: Path, task_id: str, runs: Path, mode: str, model: str,
             limits: Limits, image: str, provider: str = "openai") -> Path:
-    if mode not in {"replay", "run"}:
-        raise ValueError("Mode must be replay or run")
+    if mode not in {"replay", "run", "reference"}:
+        raise ValueError("Mode must be replay, run or reference")
     if provider not in {"openai", "deepseek"}:
         raise ValueError("Unsupported provider")
     task = load_task(folder, task_id)
@@ -131,8 +138,11 @@ def prepare(folder: Path, task_id: str, runs: Path, mode: str, model: str,
     atomic_json(run_dir / "original.json", original)
     task_digest = digest({"source": digest(original), "acceptance": digest(task["acceptance_files"]),
                           "task": task["task"]})
+    if task["contract_data"] is not None:
+        atomic_json(run_dir / "contract.json", task["contract_data"])
+        task_digest = digest({"base": task_digest, "contract": digest(task["contract_data"])})
     atomic_json(run_dir / "manifest.json", {
-        "schema_version": 1, "id": run_dir.name, "task_id": task_id,
+        "schema_version": 2 if task["contract_data"] is not None else 1, "id": run_dir.name, "task_id": task_id,
         "task_name": task["name"], "task": task["task"], "task_digest": task_digest,
         "acceptance_digest": digest(task["acceptance_files"]),
         "mode": mode, "provider": provider, "model": model.strip(), "image": image, "limits": vars(limits),
@@ -154,6 +164,8 @@ def environment(image="python:3.12-slim") -> dict:
 
 def execute(run_dir: Path, cancel=None) -> dict:
     from .gate import evaluate
+    from .verification import pinned_environment, fresh_verify
+    from .sealing import seal
     manifest = read_json(run_dir / "manifest.json")
     atomic_json(run_dir / "state.json", {"status": "running", "reason": "正在检查环境"})
     model = None
@@ -164,6 +176,11 @@ def execute(run_dir: Path, cancel=None) -> dict:
         checked = sandbox.check()
         if not checked["ok"]:
             raise RuntimeError("Docker 检查失败。启动 Linux 容器引擎并拉取配置镜像后重试。")
+        if manifest["schema_version"] != 2:
+            raise RuntimeError("增强验收需要 contract 需求与用例文件，请按新操作说明补齐。")
+        manifest["environment"] = pinned_environment(manifest["image"])
+        atomic_json(run_dir / "manifest.json", manifest)
+        sandbox = DockerSandbox(image=manifest["environment"]["image_id"], output_dir=run_dir / "test-logs")
         if manifest["mode"] == "run":
             key = "DEEPSEEK_API_KEY" if manifest.get("provider") == "deepseek" else "OPENAI_API_KEY"
             if not os.getenv(key, "").strip():
@@ -175,12 +192,34 @@ def execute(run_dir: Path, cancel=None) -> dict:
                 model = DeepSeekModel(manifest["model"])
             else:
                 model = OpenAIModel(manifest["model"])
+        elif manifest["mode"] == "reference":
+            from .experiments import BUILTINS
+            if manifest["task_id"] not in BUILTINS:
+                raise ValueError("Unknown reference control")
+            contract = read_json(run_dir / "contract.json")
+            target = "src/" + contract["module"] + ".py"
+            old = read_json(run_dir / "original.json")[target]
+            new = (ROOT / "benchmarks" / manifest["task_id"] / "reference.py").read_text(encoding="utf-8")
+            model = ScriptedModel()
+            model.kind, model.model = "reference_control", "known-correct-reference-not-ai"
+            model.actions = [("replace_text", {"path": target, "old": old, "new": new}),
+                             ("finish", {"summary": "Known-correct reference control, not model performance."})]
         else:
             model = ScriptedModel()
         report = run_agent(model, sandbox, run_dir / "workspace", run_dir,
                            read_json(run_dir / "original.json"), manifest["task"],
                            run_dir / "acceptance", Limits(**manifest["limits"]),
                            cancelled=cancel.is_set if cancel else None)
+        if report.get("status") == "verified":
+            atomic_json(run_dir / "state.json", {"status": "running", "reason": "正在干净环境重验与独立评分"})
+            if cancel and cancel.is_set():
+                atomic_json(run_dir / "recheck.json", {"status": "cancelled"})
+            else:
+                try:
+                    fresh_verify(run_dir)
+                except (OSError, ValueError, KeyError, TypeError) as exc:
+                    atomic_json(run_dir / "recheck.json", {"status": "error", "error_type": type(exc).__name__})
+            seal(run_dir)
     except Exception as exc:
         reason = ("cancelled_by_user" if isinstance(exc, InterruptedError) else
                   str(exc) if isinstance(exc, RuntimeError) and not isinstance(exc.__cause__, Exception) else
@@ -191,6 +230,8 @@ def execute(run_dir: Path, cancel=None) -> dict:
         report = {"status": "cancelled" if isinstance(exc, InterruptedError) else "environment_error",
                   "reason": reason, "mode": "scripted_demo" if manifest["mode"] == "replay" else "real_model",
                   "steps": 0, "total_tokens": 0}
+        if manifest["mode"] == "reference":
+            report["mode"] = "reference_control"
         atomic_json(run_dir / "report.json", report)
     finally:
         client = getattr(model, "client", None)
@@ -201,5 +242,24 @@ def execute(run_dir: Path, cancel=None) -> dict:
                 pass
     gate = evaluate(run_dir)
     atomic_json(run_dir / "gate.json", gate)
-    atomic_json(run_dir / "state.json", {"status": report["status"], "reason": report["reason"]})
+    final_status = report["status"] if report["status"] != "verified" or gate["status"] == "passed" else "blocked"
+    atomic_json(run_dir / "state.json", {"status": final_status, "reason": report["reason"] if final_status != "blocked" else "增强验收未通过，请查看重验、需求覆盖与签名证据"})
     return {"report": report, "gate": gate}
+
+
+def reverify(run_dir):
+    from .sealing import verify, seal
+    from .verification import fresh_verify
+    from .gate import evaluate
+    if not verify(run_dir)["ok"]:
+        raise ValueError("Reverification requires a valid local receipt. Rerun legacy/tampered tasks.")
+    try:
+        fresh_verify(run_dir)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        atomic_json(run_dir / "recheck.json", {"status": "error", "error_type": type(exc).__name__})
+    seal(run_dir)
+    gate = evaluate(run_dir)
+    atomic_json(run_dir / "gate.json", gate)
+    atomic_json(run_dir / "state.json", {"status": "verified" if gate["status"] == "passed" else "blocked",
+                                       "reason": "独立重验结束，请查看门控与需求映射。"})
+    return gate

@@ -1,5 +1,7 @@
 # AgentPact architecture
 
+> 新版增强验收以 [reliability.md](reliability.md) 为准：自定义任务必须增加 contract，正常通过为 14 条门控；旧记录需要重新运行。学习顺序见 [learning-path.md](learning-path.md)。
+
 ## Scope and trust
 
 Single-user, loopback-only application for small trusted Python unittest tasks. The filesystem user owns task definitions and evidence. Docker restrictions limit execution but do not make the unittest harness adversarially tamper-proof. Digests detect inconsistencies, not forgery by someone able to rewrite all evidence.

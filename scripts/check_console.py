@@ -18,6 +18,7 @@ from agentpact.server import Store, Server
 from swe_agent.models import ScriptedModel
 from swe_agent.runner import Limits, run_agent
 from test_runner import FakeSandbox
+from test_agentpact import attach_fake_assurance
 
 
 def fixture_executor(folder, cancel):
@@ -29,6 +30,8 @@ def fixture_executor(folder, cancel):
     report = run_agent(ScriptedModel(), FakeSandbox(), folder / "workspace", folder,
                        read_json(folder / "original.json"), m["task"], folder / "acceptance",
                        Limits(**m["limits"]), cancelled=cancel.is_set)
+    if report["status"] == "verified":
+        attach_fake_assurance(folder)
     atomic_json(folder / "gate.json", evaluate(folder))
     atomic_json(folder / "state.json", {"status": report["status"], "reason": report["reason"]})
 
@@ -49,18 +52,19 @@ def main():
                 "docker": {"ok": True}, "sdk": True, "api_key_present": False,
                 "deepseek_key_present": False, "model": "unused", "deepseek_model": "deepseek-flash",
                 "provider": "deepseek",
-            }), sync_playwright() as playwright:
+            }), patch("agentpact.sealing.KEY_PATH", Path(temporary) / "test-only-key"), sync_playwright() as playwright:
                 browser = playwright.chromium.launch()
                 context = browser.new_context(viewport={"width": 1440, "height": 1000})
                 page = context.new_page()
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.goto(f"http://127.0.0.1:{server.server_port}")
                 expect(page.locator("#health")).to_contain_text("Docker")
-                expect(page.locator("#task option")).to_have_count(1)
+                expect(page.locator("#task option")).to_have_count(3)
                 page.get_by_role("button", name="开始运行").click()
                 expect(page.locator("#detail .detail-head")).to_contain_text("验收通过", timeout=15000)
-                expect(page.locator(".gate-row")).to_have_count(9)
+                expect(page.locator(".gate-row")).to_have_count(14)
                 assert page.locator(".gate-row.fail").count() == 0
+                expect(page.locator(".requirement-row")).to_have_count(5)
                 expect(page.locator("#detail")).to_contain_text("re.sub")
                 page.locator(".event summary").first.click()
                 first_id = page.locator("#detail .run-id").inner_text()
@@ -72,6 +76,8 @@ def main():
                 downloading.value.save_as(artifact)
                 with zipfile.ZipFile(artifact) as archive:
                     assert "gate.json" in archive.namelist()
+                    assert {"contract.json", "recheck.json", "receipt.json"} <= set(archive.namelist())
+                    assert not any(name.endswith(".key") for name in archive.namelist())
                     assert json.loads(archive.read("gate.json"))["status"] == "passed"
                     assert not any(".env" in name for name in archive.namelist())
                 page.locator(".budget summary").click()

@@ -32,13 +32,61 @@ def main(argv=None):
     p = sub.add_parser("compare")
     p.add_argument("baseline", type=Path)
     p.add_argument("candidate", type=Path)
+    p = sub.add_parser("reverify")
+    p.add_argument("run_dir", type=Path)
+    p = sub.add_parser("mutations")
+    p.add_argument("--output", type=Path, default=ROOT / "runs" / "mutation-audit.json")
+    p.add_argument("--image", default="python:3.12-slim")
+    p = sub.add_parser("suite")
+    p.add_argument("--runs-dir", type=Path, default=ROOT / "runs")
+    p.add_argument("--tasks-dir", type=Path, default=ROOT / "tasks")
+    p.add_argument("--tasks", nargs="+", default=["slugify", "clamp", "stable_unique"])
+    p.add_argument("--repeats", type=int, default=2)
+    p.add_argument("--mode", choices=["reference", "run"], default="reference")
+    p.add_argument("--provider", choices=["openai", "deepseek"], default=os.getenv("AGENT_PROVIDER", "deepseek"))
+    p.add_argument("--model")
+    p.add_argument("--max-steps", type=int, default=30)
+    p.add_argument("--max-seconds", type=float, default=300)
+    p.add_argument("--max-tokens", type=int, default=40000)
+    p.add_argument("--image", default="python:3.12-slim")
+    p = sub.add_parser("compare-suites")
+    p.add_argument("baseline", type=Path)
+    p.add_argument("candidate", type=Path)
     args = parser.parse_args(argv)
     try:
         if args.command == "serve":
             from .server import serve
             serve(args.runs_dir, args.tasks_dir, args.port)
             return 0
-        if args.command == "gate":
+        if args.command == "mutations":
+            from .experiments import mutation_audit
+            result = mutation_audit(args.output, args.image)
+            code = 0 if result["status"] == "passed" else 1
+        elif args.command == "suite":
+            from .experiments import suite
+            from .server import RunLock
+            model = args.model or os.getenv("DEEPSEEK_MODEL", "deepseek-flash") if args.provider == "deepseek" else args.model or os.getenv("OPENAI_MODEL", "gpt-5.4-mini")
+            lock = RunLock(args.runs_dir)
+            try:
+                result = suite(args.runs_dir, args.tasks_dir, args.tasks, args.repeats, args.mode,
+                               args.provider, model, Limits(args.max_steps, args.max_seconds, args.max_tokens), args.image)
+            finally:
+                lock.close()
+            code = 0 if result["status"] == "passed" else 1
+        elif args.command == "compare-suites":
+            from .experiments import compare_suites
+            result = compare_suites(args.baseline, args.candidate)
+            code = 2 if not result["comparable"] else 1 if result["regressions"] else 0
+        elif args.command == "reverify":
+            from .core import reverify
+            from .server import RunLock
+            lock = RunLock(args.run_dir.resolve().parent)
+            try:
+                result = reverify(args.run_dir.resolve())
+            finally:
+                lock.close()
+            code = 0 if result["status"] == "passed" else 1
+        elif args.command == "gate":
             result = evaluate(args.run_dir)
             code = {"passed": 0, "blocked": 1, "error": 2}[result["status"]]
         elif args.command == "compare":

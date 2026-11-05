@@ -1,0 +1,113 @@
+{
+  "version": 1,
+  "module": "clamp",
+  "function": "clamp",
+  "requirements": [
+    {
+      "id": "C1",
+      "text": "低于下限返回下限",
+      "cases": [
+        "low",
+        "negative"
+      ]
+    },
+    {
+      "id": "C2",
+      "text": "高于上限返回上限",
+      "cases": [
+        "high"
+      ]
+    },
+    {
+      "id": "C3",
+      "text": "区间内部及边界原样返回",
+      "cases": [
+        "middle",
+        "equal_low",
+        "equal_high",
+        "single"
+      ]
+    },
+    {
+      "id": "C4",
+      "text": "下限大于上限抛出 ValueError",
+      "cases": [
+        "invalid"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "low",
+      "args": [
+        -1,
+        0,
+        10
+      ],
+      "expected": 0
+    },
+    {
+      "id": "negative",
+      "args": [
+        -20,
+        -10,
+        -2
+      ],
+      "expected": -10
+    },
+    {
+      "id": "high",
+      "args": [
+        11,
+        0,
+        10
+      ],
+      "expected": 10
+    },
+    {
+      "id": "middle",
+      "args": [
+        4,
+        0,
+        10
+      ],
+      "expected": 4
+    },
+    {
+      "id": "equal_low",
+      "args": [
+        0,
+        0,
+        10
+      ],
+      "expected": 0
+    },
+    {
+      "id": "equal_high",
+      "args": [
+        10,
+        0,
+        10
+      ],
+      "expected": 10
+    },
+    {
+      "id": "single",
+      "args": [
+        8,
+        5,
+        5
+      ],
+      "expected": 5
+    },
+    {
+      "id": "invalid",
+      "args": [
+        5,
+        10,
+        0
+      ],
+      "raises": "ValueError"
+    }
+  ]
+}

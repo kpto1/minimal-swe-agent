@@ -19,6 +19,17 @@ const reasonText = value => ({
   model_response_incomplete:"模型响应未完整结束，请检查预算与服务状态。"
 }[value] || value);
 const badge = s => '<span class="badge '+(["passed","verified"].includes(s)?"good":active(s)?"busy":"bad")+'">'+escapeHTML(labels[s] || s)+'</span>';
+const modeLabel = m => m.mode==="reference" ? "已知正确补丁对照 · 非模型成绩" : m.mode==="replay" ? "固定演示 · 非模型成绩" : escapeHTML(m.provider)+" / "+escapeHTML(m.model);
+function assurancePanel(d) {
+  if(!d.contract)return '<p class="reason">旧版记录没有增强验收契约，请重新运行后查看需求覆盖。</p>';
+  const observation=d.recheck?.observation;
+  const statuses=new Map((observation?.requirements||[]).map(r=>[r.id,r.passed]));
+  return '<h3>需求与测试映射</h3><p class="muted">覆盖表示已声明的需求具有用例，不代表不存在遗漏需求。</p>'+
+    d.contract.requirements.map(r=>'<div class="requirement-row"><strong>'+escapeHTML(r.id)+' · '+escapeHTML(r.text)+'</strong> '+
+      (statuses.has(r.id)?badge(statuses.get(r.id)?"passed":"blocked"):"等待独立评分")+'<small>用例：'+escapeHTML(r.cases.join("、"))+'</small></div>').join("")+
+    '<details data-key="recheck"><summary>干净环境复验与逐项评分</summary><pre>'+escapeHTML(JSON.stringify(d.recheck,null,2))+'</pre></details>'+
+    '<details data-key="receipt"><summary>本机证据凭据（HMAC）</summary><p>凭据依赖本机私密密钥。导出文件不含密钥，其他机器不能仅凭 ZIP 验证其真实性。</p><pre>'+escapeHTML(JSON.stringify(d.receipt,null,2))+'</pre></details>';
+}
 let config, selected = null, runs = [], lastDetail = "", polling = false;
 function notify(message) { $("notice").textContent=message; $("notice").hidden=!message; }
 async function api(path, body) {
@@ -35,7 +46,7 @@ function modeChanged() {
 function renderRuns() {
   const query=$("filter").value.toLowerCase();
   const visible=runs.filter(r=>(r.id+r.task_name+(labels[r.status]||r.status)).toLowerCase().includes(query));
-  $("runs").innerHTML=visible.length ? visible.map(r=>'<button type="button" class="run '+(selected===r.id?"selected":"")+'" data-id="'+escapeHTML(r.id)+'"><div class="run-title"><span>'+escapeHTML(r.task_name)+'</span>'+badge(r.status)+'</div><small>'+(r.mode==="replay"?"固定演示":escapeHTML(r.provider)+" / "+escapeHTML(r.model))+'</small><small>'+escapeHTML(r.id)+'</small></button>').join("") : '<p class="empty">没有匹配的记录。可以先创建一次运行。</p>';
+  $("runs").innerHTML=visible.length ? visible.map(r=>'<button type="button" class="run '+(selected===r.id?"selected":"")+'" data-id="'+escapeHTML(r.id)+'"><div class="run-title"><span>'+escapeHTML(r.task_name)+'</span>'+badge(r.status)+'</div><small>'+modeLabel(r)+'</small><small>'+escapeHTML(r.id)+'</small></button>').join("") : '<p class="empty">没有匹配的记录。可以先创建一次运行。</p>';
   document.querySelectorAll(".run").forEach(b=>b.onclick=()=>{selected=b.dataset.id;lastDetail="";history.replaceState(null,"","#"+selected);renderRuns();refreshDetail().catch(e=>notify(e.message));});
   for(const id of ["baseline","candidate"]) {
     const value=$(id).value;
@@ -54,9 +65,9 @@ async function refreshDetail() {
   const eventNames={run_started:"运行开始",baseline:"原始代码测试",model_response:"模型工具请求",tool_result:"工具执行结果",run_finished:"运行结束",run_error:"运行错误"};
   const events=d.events.map((e,i)=>'<details class="event" data-key="event-'+i+'"><summary><time>'+escapeHTML((e.time||"").slice(11,19))+'</time>'+escapeHTML(eventNames[e.event]||e.event)+(e.name?" · "+escapeHTML(e.name):"")+'</summary><pre>'+escapeHTML(JSON.stringify(e,null,2))+'</pre></details>').join("");
   $("detail").innerHTML='<div class="detail-head"><div><h2>'+escapeHTML(m.task_name)+' '+badge(state)+'</h2><p class="run-id">'+escapeHTML(d.id)+'</p></div><div class="actions">'+(active(state)?'<button id="cancel">取消运行</button>':'<a href="/api/runs/'+encodeURIComponent(id)+'/download">导出证据 ZIP ↓</a>')+'</div></div>'+
-    '<p class="muted">'+(m.mode==="replay"?"固定脚本演示 · 非模型解题成绩":escapeHTML(m.provider)+" / "+escapeHTML(m.model))+'</p>'+
+    '<p class="muted">'+modeLabel(m)+'</p>'+
     '<div class="stats">'+[["步骤",r.steps],["Token",r.total_tokens],["耗时 / 秒",r.elapsed_seconds],["外部测试",r.verification?.acceptance?.tests_run]].map(([name,value])=>'<div class="stat"><strong>'+escapeHTML(value??"—")+'</strong><span>'+name+'</span></div>').join("")+'</div>'+
-    '<p class="reason">'+escapeHTML(reasonText(d.state.reason))+'</p>'+checks+
+    '<p class="reason">'+escapeHTML(reasonText(d.state.reason))+'</p>'+checks+assurancePanel(d)+
     '<h3>执行时间线</h3><div class="timeline">'+(events||'<p class="muted">等待执行事件…</p>')+'</div>'+
     '<details data-key="patch" open><summary>代码补丁</summary><pre>'+ (d.patch?d.patch.split("\n").map(line=>'<span class="'+(line.startsWith("+")?"patch-add":line.startsWith("-")?"patch-remove":"")+'">'+escapeHTML(line)+'</span>').join("\n"):"尚无补丁。")+'</pre></details>'+
     '<details data-key="manifest"><summary>任务与配置</summary><pre>'+escapeHTML(JSON.stringify(m,null,2))+'</pre></details>'+
@@ -97,6 +108,7 @@ $("compare").onclick=async()=>{
     $("health").innerHTML='<div class="health-row">Docker '+badge(env.docker.ok?"passed":"error")+'</div><div class="health-row">DeepSeek 密钥 '+(env.deepseek_key_present?"已配置":"未配置")+' · OpenAI 密钥 '+(env.api_key_present?"已配置":"未配置")+'</div><div class="health-row">模型 SDK '+(env.sdk?"已安装":"未安装")+'</div>';
     if(!env.docker.ok)notify("Docker 尚未就绪。请启动 Docker Desktop（Linux 容器）并执行 docker pull python:3.12-slim，再刷新页面。");
     $("task").innerHTML=config.tasks.filter(t=>t.valid).map(t=>'<option value="'+escapeHTML(t.id)+'">'+escapeHTML(t.name)+'</option>').join("");
+    if(config.tasks.some(t=>t.id==="slugify"&&t.valid))$("task").value="slugify";
     $("launch").disabled=!$("task").options.length;
     $("provider").value=env.provider;$("provider").onchange();modeChanged();
     const hash=location.hash.slice(1);if(/^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(hash))selected=hash;

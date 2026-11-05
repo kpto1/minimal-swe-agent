@@ -120,6 +120,8 @@ class Store:
 
     def state(self, path):
         state = read_json(path / "state.json")
+        if state.get("status") == "verified" and evaluate(path)["status"] != "passed":
+            return {"status": "blocked", "reason": "当前门控未通过：旧版证据、缺失凭据或文件变化，请查看门控详情并重新运行。"}
         with self.lock:
             event = self.cancels.get(path.name)
             if state.get("status") in ACTIVE and event and event.is_set():
@@ -159,6 +161,11 @@ class Store:
                 result[name] = read_json(path / (name + ".json"))
             except FileNotFoundError:
                 pass
+        for name in ("contract", "recheck", "receipt"):
+            try:
+                result[name] = read_json(path / (name + ".json"))
+            except FileNotFoundError:
+                result[name] = None
         trace = path / "trace.jsonl"
         if trace.exists():
             # Stream complete lines only; a writer may currently be appending.
@@ -261,14 +268,14 @@ class Handler(BaseHTTPRequestHandler):
                 output = io.BytesIO()
                 # Export only evidence, never .env or source working directories.
                 with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as archive:
-                    for name in ("manifest.json", "report.json", "trace.jsonl", "patch.diff"):
+                    for name in ("manifest.json", "report.json", "trace.jsonl", "patch.diff", "contract.json", "recheck.json", "receipt.json"):
                         file = folder / name
                         if file.is_file() and not file.is_symlink():
                             archive.write(file, name)
                     archive.writestr("gate.json", json.dumps(evaluate(folder), ensure_ascii=False, indent=2))
-                    for file in sorted((folder / "test-logs").glob("*.log")):
+                    for file in sorted((folder / "test-logs").rglob("*.log")):
                         if file.is_file() and not file.is_symlink():
-                            archive.write(file, "test-logs/" + file.name)
+                            archive.write(file, file.relative_to(folder).as_posix())
                 return self.send(200, output.getvalue(), "application/zip", folder.name + ".zip")
         if path == "/guide":
             return self.send(200, (ROOT / "docs/quickstart.md").read_bytes(), "text/plain; charset=utf-8")

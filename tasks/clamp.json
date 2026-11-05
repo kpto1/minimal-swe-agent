@@ -1,0 +1,7 @@
+{
+  "name": "修复 clamp 边界行为",
+  "repository": "../examples/clamp",
+  "acceptance": "../benchmarks/clamp/acceptance",
+  "task_file": "../benchmarks/clamp/task.txt",
+  "contract": "../benchmarks/clamp/contract.json"
+}

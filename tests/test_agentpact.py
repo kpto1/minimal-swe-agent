@@ -20,22 +20,63 @@ from swe_agent.deepseek import DeepSeekModel
 from test_runner import FakeSandbox
 
 
+def attach_fake_assurance(path):
+    """Test fixture only: no Docker/model execution, never used by production."""
+    from agentpact.verification import fresh_verify
+    from agentpact.contracts import grade
+    from agentpact.sealing import seal
+    from test_runner import test_result
+    manifest = read_json(path / "manifest.json")
+    manifest["environment"] = {"image_id": "sha256:" + "a"*64, "os": "linux", "architecture": "fake",
+                               "host_python": "test-double", "sdk": "test-double",
+                               "dependency_lock_digest": "b"*64, "packages": {"openai": "test-double"}}
+    atomic_json(path / "manifest.json", manifest)
+    class Factory(FakeSandbox):
+        def __init__(self, **kwargs):
+            super().__init__()
+    def observer(workspace, contract, image, logs):
+        rows = [{"id": c["id"], **({"status": "exception", "exception": c["raises"]} if "raises" in c
+                else {"status": "returned", "value": c["expected"]})} for c in contract["cases"]]
+        return {**grade(contract, rows), "transport": test_result()}
+    fresh_verify(path, sandbox_factory=Factory, observer=observer)
+    seal(path)
+
+
 class GateTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
         self.runs = Path(self.tmp.name)
+        self.key_patch = patch("agentpact.sealing.KEY_PATH", self.runs / "test-only-key")
+        self.key_patch.start()
+        self.addCleanup(self.key_patch.stop)
         self.path = prepare(ROOT / "tasks", "slugify", self.runs, "replay",
                             "not-an-ai", Limits(), "python:3.12-slim")
         self.report = run_agent(ScriptedModel(), FakeSandbox(), self.path / "workspace",
                                 self.path, read_json(self.path / "original.json"),
                                 read_json(self.path / "manifest.json")["task"], self.path / "acceptance")
+        attach_fake_assurance(self.path)
 
     def save_report(self):
         atomic_json(self.path / "report.json", self.report)
 
     def test_valid_evidence_passes(self):
         self.assertEqual(evaluate(self.path)["status"], "passed")
+
+    def test_schema_downgrade_cannot_bypass_enhanced_gate(self):
+        manifest = read_json(self.path / "manifest.json")
+        manifest["schema_version"] = 1
+        atomic_json(self.path / "manifest.json", manifest)
+        self.assertNotEqual(evaluate(self.path)["status"], "passed")
+
+    def test_trusted_receipt_does_not_replace_external_value_grading(self):
+        from agentpact.sealing import seal
+        recheck = read_json(self.path / "recheck.json")
+        recheck["observation"]["cases"][0]["observed"]["value"] = "WRONG"
+        atomic_json(self.path / "recheck.json", recheck)
+        seal(self.path)
+        result = evaluate(self.path)
+        self.assertTrue(any(c["id"] == "external_grader" and c["status"] == "failed" for c in result["checks"]))
 
     def test_false_success_zero_tests_and_skips_block(self):
         for field, value in [("tests_run", 0), ("skipped", 1), ("failures", 1), ("errors", 1),
@@ -91,6 +132,9 @@ class GateTests(unittest.TestCase):
         other = prepare(ROOT / "tasks", "slugify", self.runs, "replay", "not-an-ai",
                         Limits(), "python:3.12-slim")
         atomic_json(other / "report.json", {"status": "error"})
+        m = read_json(other / "manifest.json")
+        m["environment"] = read_json(self.path / "manifest.json")["environment"]
+        atomic_json(other / "manifest.json", m)
         self.assertTrue(compare(self.path, other)["regression"])
         manifest = read_json(other / "manifest.json")
         manifest["task_digest"] = "different"

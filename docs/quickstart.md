@@ -1,5 +1,7 @@
 # AgentPact + SWE-agent：从下载到第一次真实修复
 
+> 新版增强验收以 [reliability.md](reliability.md) 为准：自定义任务必须增加 contract，正常通过为 14 条门控；旧记录需要重新运行。学习顺序见 [learning-path.md](learning-path.md)。
+
 这是本机单用户工具。你可以运行小型 Python 修复任务、观察工具调用、查看代码补丁、检查门控及比较历史运行。先用内置演示学会操作，再接模型。固定演示不是 AI 成绩。
 
 ## 1. 准备软件（Windows）

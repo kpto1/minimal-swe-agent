@@ -1,0 +1,7 @@
+{
+  "name": "修复 stable_unique 边界行为",
+  "repository": "../examples/stable_unique",
+  "acceptance": "../benchmarks/stable_unique/acceptance",
+  "task_file": "../benchmarks/stable_unique/task.txt",
+  "contract": "../benchmarks/stable_unique/contract.json"
+}

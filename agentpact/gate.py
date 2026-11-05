@@ -23,7 +23,7 @@ def passed_test(result):
                     for k in ("failures", "errors", "skipped")))
 
 
-def evaluate(run_dir: Path) -> dict:
+def evaluate_basic(run_dir: Path) -> dict:
     checks = []
 
     def check(key, label, condition, detail):
@@ -59,9 +59,11 @@ def evaluate(run_dir: Path) -> dict:
         acceptance = snapshot(run_dir / "acceptance")
         fingerprint = digest({"source": digest(original), "acceptance": digest(acceptance),
                               "task": manifest["task"]})
-        expected_mode = {"replay": "scripted_demo", "run": "real_model"}.get(manifest.get("mode"))
+        if manifest.get("schema_version") == 2:
+            fingerprint = digest({"base": fingerprint, "contract": digest(read_json(run_dir / "contract.json"))})
+        expected_mode = {"replay": "scripted_demo", "run": "real_model", "reference": "reference_control"}.get(manifest.get("mode"))
         check("provenance", "任务与运行配置完整",
-              manifest.get("schema_version") == 1 and fingerprint == manifest.get("task_digest")
+              manifest.get("schema_version") in {1, 2} and fingerprint == manifest.get("task_digest")
               and digest(acceptance) == manifest.get("acceptance_digest")
               and digest(original) == report.get("initial_digest")
               and expected_mode is not None and expected_mode == report.get("mode")
@@ -98,12 +100,57 @@ def evaluate(run_dir: Path) -> dict:
         return {"schema_version": 1, "status": "error", "checks": checks, "run_id": run_dir.name}
 
 
+def evaluate(run_dir: Path) -> dict:
+    from .sealing import verify
+    from .contracts import validate, grade
+    import hashlib
+    result = evaluate_basic(run_dir)
+    def add(key, label, ok, detail):
+        result["checks"].append({"id": key, "label": label, "status": "passed" if ok else "failed", "detail": detail})
+    try:
+        manifest = read_json(run_dir / "manifest.json")
+        modern = manifest.get("schema_version") == 2
+        add("assurance", "增强验收证据版本", modern, "旧记录保留，但不能按新版规则放行；请重新运行。")
+        if modern:
+            receipt = verify(run_dir)
+            add("receipt", "本机 HMAC 凭据", receipt["ok"], "验证代码、报告、轨迹与重验证据未在签发后被修改；不抵抗本机密钥泄露。")
+            env = manifest.get("environment") or {}
+            import re
+            pinned = bool(re.fullmatch(r"sha256:[0-9a-f]{64}", env.get("image_id", "")))
+            recorded = all(env.get(k) for k in ("os", "architecture", "host_python", "sdk", "packages"))
+            recorded = recorded and bool(re.fullmatch(r"[0-9a-f]{64}", env.get("dependency_lock_digest", "")))
+            add("environment", "执行环境已固定并记录", pinned and recorded,
+                "所有容器使用同一不可变镜像 ID，另记录 Python、依赖版本及锁文件摘要。")
+            recheck = read_json(run_dir / "recheck.json")
+            report = read_json(run_dir / "report.json")
+            contract = validate(read_json(run_dir / "contract.json"))
+            fresh = recheck.get("status") == "passed" and recheck.get("workspace_unchanged") is True
+            fresh = fresh and recheck.get("image_id") == env.get("image_id") and recheck.get("reconstructed_digest") == report.get("final_digest")
+            fresh = fresh and recheck.get("patch_digest") == hashlib.sha256((run_dir / "patch.diff").read_bytes()).hexdigest()
+            fresh = fresh and passed_test(recheck.get("public")) and passed_test(recheck.get("acceptance"))
+            add("fresh", "补丁在干净环境重新验收", fresh, "从原始快照重新应用精确补丁，重跑公开测试与独立验收。")
+            observed = recheck.get("observation") or {}
+            rows = observed.get("cases") or []
+            recomputed = grade(contract, [{"id": r["id"], **r["observed"]} for r in rows])
+            independent = recomputed["status"] == "passed" and recheck.get("contract_digest") == digest(contract)
+            independent = independent and recomputed["cases"] == rows and recomputed["requirements"] == observed.get("requirements")
+            independent = independent and passed_test(observed.get("transport"))
+            add("external_grader", "容器外评分与需求覆盖", independent,
+                "预期答案留在宿主，逐项核对返回值；映射完整不代表业务需求没有遗漏。")
+    except (OSError, ValueError, TypeError, KeyError, AttributeError):
+        add("enhanced_evidence", "增强证据完整", False, "重验、契约、环境或可信凭据缺失/损坏，不能放行。")
+    if any(c["status"] != "passed" for c in result["checks"]):
+        result["status"] = "blocked" if result["status"] != "error" else "error"
+    return result
+
+
 def compare(baseline: Path, candidate: Path) -> dict:
     a, b = read_json(baseline / "manifest.json"), read_json(candidate / "manifest.json")
     ar = read_json(baseline / "report.json") if (baseline / "report.json").exists() else {}
     br = read_json(candidate / "report.json") if (candidate / "report.json").exists() else {}
     same = all(a.get(k) == b.get(k) and a.get(k) is not None
                for k in ("task_digest", "mode", "image", "limits"))
+    same = same and bool(a.get("environment")) and a.get("environment") == b.get("environment")
     ag, bg = evaluate(baseline), evaluate(candidate)
     return {"comparable": same, "reason": "同一任务、模式、镜像和预算；单次运行不能证明统计显著提升。" if same
             else "任务、模式、镜像或预算不同，禁止直接作回归结论。",

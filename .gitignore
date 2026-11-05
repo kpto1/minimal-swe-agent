@@ -13,4 +13,5 @@ requirements.lock.txt
 .playwright/
 .local-docker/
 test-results/
+.agentpact/
 

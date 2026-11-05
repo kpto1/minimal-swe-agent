@@ -1,0 +1,144 @@
+{
+  "version": 1,
+  "module": "slugify",
+  "function": "slugify",
+  "requirements": [
+    {
+      "id": "S1",
+      "text": "所有字母转小写",
+      "cases": [
+        "lower",
+        "mixed"
+      ]
+    },
+    {
+      "id": "S2",
+      "text": "连续空白/下划线/连字符归一化",
+      "cases": [
+        "spaces",
+        "tabs",
+        "underscores",
+        "hyphens",
+        "mixed"
+      ]
+    },
+    {
+      "id": "S3",
+      "text": "去掉首尾分隔符",
+      "cases": [
+        "trim"
+      ]
+    },
+    {
+      "id": "S4",
+      "text": "空字符串与纯分隔符返回空串",
+      "cases": [
+        "empty",
+        "only"
+      ]
+    },
+    {
+      "id": "S5",
+      "text": "保留中文、标点、数字与 emoji",
+      "cases": [
+        "chinese",
+        "punctuation",
+        "digits",
+        "emoji"
+      ]
+    }
+  ],
+  "cases": [
+    {
+      "id": "lower",
+      "args": [
+        "HELLO"
+      ],
+      "expected": "hello"
+    },
+    {
+      "id": "mixed",
+      "args": [
+        "A _-- B"
+      ],
+      "expected": "a-b"
+    },
+    {
+      "id": "spaces",
+      "args": [
+        "a   b"
+      ],
+      "expected": "a-b"
+    },
+    {
+      "id": "tabs",
+      "args": [
+        "a\t\nb"
+      ],
+      "expected": "a-b"
+    },
+    {
+      "id": "underscores",
+      "args": [
+        "a___b"
+      ],
+      "expected": "a-b"
+    },
+    {
+      "id": "hyphens",
+      "args": [
+        "a---b"
+      ],
+      "expected": "a-b"
+    },
+    {
+      "id": "trim",
+      "args": [
+        " _hello-_ "
+      ],
+      "expected": "hello"
+    },
+    {
+      "id": "empty",
+      "args": [
+        ""
+      ],
+      "expected": ""
+    },
+    {
+      "id": "only",
+      "args": [
+        "_- \t"
+      ],
+      "expected": ""
+    },
+    {
+      "id": "chinese",
+      "args": [
+        "中文 测试"
+      ],
+      "expected": "中文-测试"
+    },
+    {
+      "id": "punctuation",
+      "args": [
+        "a.b!@"
+      ],
+      "expected": "a.b!@"
+    },
+    {
+      "id": "digits",
+      "args": [
+        "123 456"
+      ],
+      "expected": "123-456"
+    },
+    {
+      "id": "emoji",
+      "args": [
+        "Hi 😊"
+      ],
+      "expected": "hi-😊"
+    }
+  ]
+}
