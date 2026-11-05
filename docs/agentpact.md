@@ -4,12 +4,15 @@
 
 ## Scope and trust
 
-Single-user, loopback-only application for small trusted Python unittest tasks. The filesystem user owns task definitions and evidence. Docker restrictions limit execution but do not make the unittest harness adversarially tamper-proof. Digests detect inconsistencies, not forgery by someone able to rewrite all evidence.
+Single-user, loopback-only application for small trusted Python unittest tasks. The filesystem user owns task definitions and evidence. Docker restrictions do not make the observation process adversarially tamper-proof. Local HMAC receipts reject artifact-only edits but cannot resist someone holding the host signing key.
 
 ## Modules
 
 - core.py: restricted .env loading, task validation, immutable input snapshots, manifests, execution and atomic JSON persistence.
-- gate.py: nine fail-closed evidence checks and compatible-run comparison.
+- gate.py: fourteen fail-closed evidence checks and compatible-run comparison.
+- contracts.py / verification.py: requirement mappings, host-side value grading and fresh patch reconstruction.
+- experiments.py: curated mutation controls, repeated suites and signed-summary comparisons.
+- sealing.py: local HMAC receipts binding seven evidence artifacts; no public-key trust claim.
 - server.py: local HTTP API, single worker queue, cooperative cancellation, OS-level directory lock, restart recovery and bounded request parsing.
 - web/: dependency-free responsive UI; all dynamic text is escaped, no remote CDN or browser key storage.
 - swe_agent/deepseek.py: Chat Completions adapter. Retains the full assistant tool-call message, drains each call in order and appends corresponding results before making the next API request. Usage is charged once per provider response.
@@ -21,14 +24,14 @@ Single-user, loopback-only application for small trusted Python unittest tasks. 
 2. Write manifest.json with task fingerprint, provider/model, image, limits and implementation digest; preserve original.json.
 3. Enqueue the job. A single worker executes it; no request handlers execute model-generated code.
 4. The existing restricted Docker runner performs tests. The source repository is never edited.
-5. Finalize report, trace and patch. Evaluate the evidence independently of the UI.
+5. Finalize report, trace and patch. Reconstruct a fresh workspace from the original and patch, repeat tests and grade observations on the host. Seal evidence and evaluate independently of the UI.
 6. Write terminal state. On restart, old queued/running states become interrupted.
 
-Original snapshot, task text and acceptance snapshots form task_digest. Implementation digest separately captures Python implementation files. revision is best-effort Git metadata; the content digest also captures uncommitted implementation changes. Image is a tag, not a pinned image ID; identical tags across machines do not prove identical images. Comparison is a local consistency aid, not a reproducibility certification.
+Original snapshot, task text, acceptance snapshots and contract form task_digest. Implementation digest separately captures Python implementation files. revision is best-effort Git metadata. At execution, the configured image tag is resolved to an immutable image ID used by every container. Python, installed dependency versions and lockfile digest are recorded. Comparisons require matching recorded environments, but do not certify identical host kernels or hardware.
 
 ## Gate policy
 
-All nine checks must pass: controller verified; public tests pass; acceptance tests pass; current workspace equals verified digest; protected files unchanged; exact patch matches recomputed diff; task/configuration provenance consistent; recorded budgets respected; final trace and verification match the report.
+The original nine checks remain: controller verified; public tests pass; acceptance tests pass; current workspace equals verified digest; protected files unchanged; exact patch matches recomputed diff; task/configuration provenance consistent; recorded budgets respected; final trace and verification match the report. Five additional checks require schema v2, a valid local HMAC receipt, recorded immutable environment, fresh reconstruction/test success, and externally recomputed contract grading. All fourteen must pass. Legacy evidence remains viewable but cannot satisfy the new policy.
 
 Malformed, missing, nonfinite or inconsistent evidence never passes. Gate output is derived again when viewed or exported, so a stale gate.json cannot override changed artifacts. A report alone is insufficient. A complete run directory is needed for CLI gate; the downloadable ZIP is a review bundle, not a standalone revalidation package.
 

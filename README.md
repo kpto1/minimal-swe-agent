@@ -75,7 +75,7 @@ OpenAI 对应字段是 `AGENT_PROVIDER=openai`、`OPENAI_API_KEY`、`OPENAI_MODE
 
 浏览器测试见完整操作说明。CI 包含 Windows/Linux 自测、SDK 离线协议、真实 Docker 固定演示及浏览器回归；默认不调用模型、不使用 API 密钥。
 
-[验收记录与已知边界](docs/acceptance.md) · [原有执行器架构](docs/architecture.md) · [AgentPact 架构](docs/agentpact.md)
+[增强版验收记录](docs/acceptance-v2.md) · [初版历史验收](docs/acceptance.md) · [原有执行器架构](docs/architecture.md) · [AgentPact 架构](docs/agentpact.md)
 
 ## 使用边界
 

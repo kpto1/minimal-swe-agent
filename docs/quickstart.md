@@ -119,6 +119,7 @@ my-task/
   acceptance/
     test_acceptance.py
   task.txt
+  contract.json
 ```
 
 tests 与 acceptance 中的测试文件以 test_ 开头。测试可直接 import calculator。task.txt 写清要修复的行为、允许改动范围与边界案例。不要把验收答案放进可编辑代码中。
@@ -130,9 +131,12 @@ tests 与 acceptance 中的测试文件以 test_ 开头。测试可直接 import
   "name": "修复计算器边界条件",
   "repository": "../my-task/repository",
   "acceptance": "../my-task/acceptance",
-  "task_file": "../my-task/task.txt"
+  "task_file": "../my-task/task.txt",
+  "contract": "../my-task/contract.json"
 }
 ```
+
+contract.json 参照 benchmarks/clamp/contract.json 编写，将 module 改成 calculator，function 改成实际函数名，再根据任务需求填写输入、预期值及需求映射。不能照抄 clamp 的预期答案用于不同函数，详见 docs/reliability.md。
 
 然后执行 agentpact tasks 检查 valid: true，刷新控制台。自定义任务选择“真实模型”；固定演示只适用于内置 slugify。任务文件只能由本机操作者配置，网页不提供任意文件路径或命令入口。
 
