@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="zh-CN">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>AgentPact · 运行与验收控制台</title><link rel="stylesheet" href="/style.css"></head>
+<body>
+<header><a class="brand" href="/">◈ AgentPact <span>CI</span></a><span class="header-note">可观察的执行 · 有证据的验收</span><a href="/guide" target="_blank" rel="noopener">操作说明 ↗</a></header>
+<main>
+<section class="intro"><div><p class="eyebrow">SWE AGENT WORKSPACE</p><h1>每次修复，都有据可查。</h1><p>运行受限代码修复任务，检查补丁、测试与门控证据。</p></div><div id="health" role="status">正在检查环境…</div></section>
+<div id="notice" role="alert" hidden></div>
+<section class="panel launch"><div class="section-title"><h2>创建运行</h2><span>本机单用户 · 任务串行执行</span></div>
+<form id="launch-form">
+<div class="form-grid">
+<label>任务<select id="task" required></select></label>
+<label>执行方式<select id="mode"><option value="replay">固定演示 · 不调用模型</option><option value="run">真实模型 · 消耗 API 额度</option></select></label>
+<label>模型服务<select id="provider"><option value="deepseek">DeepSeek</option><option value="openai">OpenAI</option></select></label>
+<label>模型名称<input id="model" required maxlength="160" value="deepseek-flash"></label>
+</div>
+<details class="budget"><summary>运行预算</summary><div class="form-grid">
+<label>最大步数<input id="steps" type="number" min="1" max="100" value="30" required></label>
+<label>最长秒数<input id="seconds" type="number" min="1" max="1800" value="300" required></label>
+<label>最大 token<input id="tokens" type="number" min="1" max="200000" value="40000" required></label>
+<p>时间和 token 在执行边界检查，不是精确费用上限。取消会等待当前操作结束。</p></div></details>
+<div class="form-footer"><p id="mode-note">固定演示验证工具与容器流程，不代表模型能力；仍需 Docker。</p><button class="primary" id="launch" type="submit">开始运行 →</button></div>
+</form></section>
+<div class="workspace">
+<aside class="panel"><div class="section-title"><h2>运行记录</h2><button id="refresh" class="quiet">刷新</button></div>
+<label class="filter-label">筛选<input id="filter" placeholder="搜索任务、状态或运行 ID"></label>
+<div id="runs" aria-label="运行记录列表"><p class="empty">还没有运行。先试试固定演示。</p></div></aside>
+<section class="panel detail"><div id="detail"><div class="welcome"><span>◈</span><h2>从一次运行开始</h2><p>选择左侧记录，查看时间线、代码补丁与门控依据。<br>历史记录保存在本机，刷新页面不会丢失。</p></div></div></section>
+</div>
+<section class="panel comparison"><div class="section-title"><h2>运行对比</h2><span>比较同一任务的基线与候选运行</span></div>
+<div class="compare-form"><label>基线<select id="baseline"></select></label><label>候选<select id="candidate"></select></label><button id="compare">比较运行</button></div>
+<div id="comparison"><p class="muted">完成两次运行后，可检查门控退化、步数、token 与耗时变化。</p></div></section>
+<footer>AgentPact 0.1 · 适用于受信任的小型 Python / unittest 任务。摘要校验不等于防伪签名，容器限制不等于恶意代码安全认证。</footer>
+</main><script src="/app.js" defer></script></body></html>

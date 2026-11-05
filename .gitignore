@@ -10,3 +10,7 @@ runs/
 requirements.lock.txt
 .DS_Store
 .pytest_cache/
+.playwright/
+.local-docker/
+test-results/
+

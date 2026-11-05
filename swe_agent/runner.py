@@ -34,7 +34,8 @@ def write_json(path: Path, value) -> None:
 
 
 def run_agent(model, sandbox, workspace: Path, run_dir: Path, original: dict[str, str],
-              task: str, acceptance_dir: Path, limits: Limits | None = None) -> dict:
+              task: str, acceptance_dir: Path, limits: Limits | None = None,
+              cancelled=None) -> dict:
     limits = limits or Limits()
     start = time.monotonic()
     report = {
@@ -82,6 +83,8 @@ def run_agent(model, sandbox, workspace: Path, run_dir: Path, original: dict[str
         repeats = 0
         seen_call_ids = set()
         for step in range(1, limits.max_steps + 1):
+            if cancelled and cancelled():
+                return finalize("cancelled_by_user", "cancelled")
             remaining = limits.max_seconds - (time.monotonic() - start)
             if remaining <= 0:
                 return finalize("time_budget_exhausted")
@@ -93,6 +96,8 @@ def run_agent(model, sandbox, workspace: Path, run_dir: Path, original: dict[str
             for key in ("input_tokens", "output_tokens", "total_tokens"):
                 report[key] += int(usage.get(key, 0) or 0)
             emit("model_response", step=step, response=response)
+            if cancelled and cancelled():
+                return finalize("cancelled_by_user", "cancelled")
             # Usage is known only after a request returns. Stop before further actions.
             if report["total_tokens"] >= limits.max_total_tokens:
                 return finalize("token_budget_exhausted")
@@ -140,6 +145,8 @@ def run_agent(model, sandbox, workspace: Path, run_dir: Path, original: dict[str
                 report["verification"] = result
                 report["agent_summary"] = args["summary"]
                 emit("tool_result", call_id=call_id, name="finish", result=result)
+                if cancelled and cancelled():
+                    return finalize("cancelled_by_user", "cancelled")
                 if time.monotonic() - start >= limits.max_seconds:
                     return finalize("time_budget_exhausted")
                 if passed:
@@ -162,3 +169,4 @@ def run_agent(model, sandbox, workspace: Path, run_dir: Path, original: dict[str
         emit("run_error", error_type=type(exc).__name__)
         report["error_type"] = type(exc).__name__
         return finalize("runtime_error", "error")
+

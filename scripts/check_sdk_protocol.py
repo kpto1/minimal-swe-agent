@@ -22,9 +22,38 @@ else:
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from swe_agent.models import OpenAIModel
+from swe_agent.deepseek import DeepSeekModel
 
 
 class SDKProtocolTests(unittest.TestCase):
+    def test_deepseek_serializes_multiple_tool_results(self):
+        requests = []
+        def reply(request):
+            self.assertEqual(request.url.host, "example.invalid")
+            self.assertEqual(request.url.path, "/chat/completions")
+            requests.append(json.loads(request.content))
+            return httpx.Response(200, json={
+                "id": "offline-deepseek", "object": "chat.completion", "created": 0, "model": "offline",
+                "choices": [{"index": 0, "finish_reason": "tool_calls", "message": {
+                    "role": "assistant", "content": None, "tool_calls": [
+                        {"id": "call-a", "type": "function", "function": {"name": "list_files", "arguments": "{}"}},
+                        {"id": "call-b", "type": "function", "function": {"name": "run_tests", "arguments": "{}"}}
+                    ]}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}
+            })
+        with OpenAI(api_key="offline-not-a-key", base_url="https://example.invalid",
+                    max_retries=0, http_client=httpx.Client(transport=httpx.MockTransport(reply))) as client:
+            model = DeepSeekModel("offline", client=client)
+            first = model.next([{"role": "user", "content": "test"}], 10)
+            second = model.next([{"type": "function_call_output", "call_id": "call-a", "output": "{}"}], 10)
+            self.assertEqual(len(requests), 1)
+            model.next([{"type": "function_call_output", "call_id": "call-b", "output": "{}"}], 10)
+        self.assertEqual(first["usage"]["total_tokens"], 15)
+        self.assertEqual(second["usage"]["total_tokens"], 0)
+        self.assertEqual([m["tool_call_id"] for m in requests[1]["messages"] if m["role"] == "tool"], ["call-a", "call-b"])
+        self.assertEqual(requests[0]["thinking"]["type"], "disabled")
+        self.assertEqual(len(requests[0]["tools"]), 6)
+
     def test_two_turns_preserve_reasoning_tool_calls_and_results(self):
         requests = []
 
@@ -84,3 +113,4 @@ class SDKProtocolTests(unittest.TestCase):
 if __name__ == "__main__":
     print(f"Offline SDK protocol check: openai {version('openai')}", flush=True)
     unittest.main(verbosity=2)
+

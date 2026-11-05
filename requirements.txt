@@ -1,2 +1,3 @@
 # Only real API calls need this package. Offline self-tests use the standard library.
-openai>=1.66.0
+openai==3.46.0
+

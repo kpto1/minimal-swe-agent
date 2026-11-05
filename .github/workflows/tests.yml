@@ -17,7 +17,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        python: ["3.11", "3.12"]
+        python: ["3.11", "3.14"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        sdk: ["openai==1.66.0", "openai"]
+        sdk: ["openai==3.46.0", "openai"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,4 +65,22 @@ jobs:
         run: python -m swe_agent replay --output-dir "$RUNNER_TEMP/swe-agent-replay"
       - name: Verify the replay report
         run: python scripts/verify_replay.py "$RUNNER_TEMP/swe-agent-replay"
+      - name: Run AgentPact replay and fail-closed evidence gate
+        run: python -m agentpact replay --runs-dir "$RUNNER_TEMP/agentpact"
       # Reports and traces stay on the temporary runner; do not upload artifacts.
+
+  console-browser:
+    name: Browser interaction regression (explicit fake executor)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97
+        with:
+          python-version: "3.12"
+      - run: python -m pip install -r requirements-dev.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: python scripts/check_console.py
+

@@ -1,0 +1,6 @@
+{
+  "name": "修复 slugify 分隔符归一化",
+  "repository": "../examples/buggy_repo",
+  "acceptance": "../acceptance",
+  "task_file": "../task.txt"
+}
